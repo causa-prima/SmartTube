@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Official updates have another package name and signature, they can't replace this build -->
+    <string-array name="update_urls" />
+</resources>
