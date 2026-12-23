@@ -89,6 +89,7 @@ import com.liskovsoft.smartyoutubetv2.tv.ui.widgets.time.EndingTimeView;
 import com.liskovsoft.googlecommon.common.helpers.YouTubeHelper;
 
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -108,8 +109,12 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
     private ArrayObjectAdapter mRowsAdapter;
     private ListRowPresenter mRowPresenter;
     private VideoCardPresenter mCardPresenter;
+    private VideoCardPresenter mUnfilteredCardPresenter;
     private ShortsCardPresenter mShortsPresenter;
+    private ShortsCardPresenter mUnfilteredShortsPresenter;
     private Map<Integer, VideoGroupObjectAdapter> mVideoGroupAdapters;
+    // Keep the groups. The next video of the section is still taken from them.
+    private final List<VideoGroupObjectAdapter> mLateAdapters = new ArrayList<>();
     private ExoPlayerController mExoPlayerController;
     private ExoPlayerInitializer mPlayerInitializer;
     private SubtitleManager mSubtitleManager;
@@ -729,14 +734,18 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
         mRowPresenter.enableChildRoundedCorners(getMainUIData().isUiTweakEnabled(MainUIData.UI_TWEAK_ROUNDED_CORNERS));
 
         mCardPresenter = new VideoCardPresenter();
+        mUnfilteredCardPresenter = new VideoCardPresenter(false); // e.g. the queue contains videos from Home
         mShortsPresenter = new ShortsCardPresenter();
+        mUnfilteredShortsPresenter = new ShortsCardPresenter(false);
     }
 
     private void setupEventListeners() {
         setOnItemViewClickedListener(new ItemViewClickedListener());
         setOnItemViewSelectedListener(new ItemViewSelectedListener());
         mCardPresenter.setOnItemViewLongPressedListener(new ItemViewLongPressedListener());
+        mUnfilteredCardPresenter.setOnItemViewLongPressedListener(new ItemViewLongPressedListener());
         mShortsPresenter.setOnItemViewLongPressedListener(new ItemViewLongPressedListener());
+        mUnfilteredShortsPresenter.setOnItemViewLongPressedListener(new ItemViewLongPressedListener());
     }
 
     private final class ItemViewLongPressedListener implements OnItemLongPressedListener {
@@ -1401,7 +1410,13 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
             HeaderItem rowHeader = new HeaderItem(group.getTitle());
             int videoGroupId = group.getId(); // Create unique int from category.
 
-            VideoGroupObjectAdapter videoGroupAdapter = new VideoGroupObjectAdapter(group, group.isShorts() ? mShortsPresenter : mCardPresenter);
+            VideoGroupObjectAdapter videoGroupAdapter = new VideoGroupObjectAdapter(group, getCardPresenter(group));
+            videoGroupAdapter.removeLate();
+
+            if (videoGroupAdapter.isEmpty()) {
+                mLateAdapters.add(videoGroupAdapter);
+                return;
+            }
 
             mVideoGroupAdapters.put(videoGroupId, videoGroupAdapter);
 
@@ -1424,6 +1439,14 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
         }
     }
 
+    private VideoCardPresenter getCardPresenter(VideoGroup group) {
+        if (group.isShorts()) {
+            return group.isFilterable() ? mShortsPresenter : mUnfilteredShortsPresenter;
+        }
+
+        return group.isFilterable() ? mCardPresenter : mUnfilteredCardPresenter;
+    }
+
     @Override
     public void removeSuggestions(VideoGroup group) {
         if (group == null) {
@@ -1443,6 +1466,33 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
                 }
             }
         }
+    }
+
+    @Override
+    public boolean removeLateSuggestions() {
+        boolean hasSuggestions = false;
+
+        for (VideoGroupObjectAdapter adapter : new ArrayList<>(mVideoGroupAdapters.values())) {
+            if (!adapter.isFilterable()) {
+                continue;
+            }
+
+            adapter.removeLate();
+
+            if (!adapter.isEmpty()) {
+                hasSuggestions = true;
+                continue;
+            }
+
+            int index = getRowAdapterIndex(adapter);
+            if (index != -1) {
+                mVideoGroupAdapters.values().remove(adapter);
+                mRowsAdapter.removeItems(index, 1);
+                mLateAdapters.add(adapter);
+            }
+        }
+
+        return hasSuggestions;
     }
 
     @Override
@@ -1561,6 +1611,7 @@ public class PlaybackFragment extends SeekModePlaybackFragment implements Playba
         }
 
         mVideoGroupAdapters.clear();
+        mLateAdapters.clear();
         mPendingFocus = null;
     }
 

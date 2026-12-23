@@ -13,6 +13,11 @@ public interface PlayerUI {
     int BUTTON_DISABLED = -1;
     void updateSuggestions(VideoGroup group);
     void removeSuggestions(VideoGroup group);
+    /**
+     * Remove videos that no longer fit the end time
+     * @return true if the rows affected by the filter still contain videos
+     */
+    boolean removeLateSuggestions();
     int getSuggestionsIndex(VideoGroup group);
     VideoGroup getSuggestionsByIndex(int index);
     void focusSuggestedItem(int index);

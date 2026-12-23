@@ -38,6 +38,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.views.ViewManager;
 import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
 import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager.AccountChangeListener;
 import com.liskovsoft.smartyoutubetv2.common.prefs.common.DataChangeBase.OnDataChange;
+import com.liskovsoft.smartyoutubetv2.common.prefs.EndTimeData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.GeneralData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.MainUIData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.VideoLengthData;
@@ -201,6 +202,7 @@ public class NavigateTitleView extends TitleView implements OnDataChange, Accoun
         MainUIData mainUIData = MainUIData.instance(getContext());
         mainUIData.setOnChange(this);
         VideoLengthData.instance(getContext()).setOnChange(mOnVideoFilterChange);
+        EndTimeData.instance(getContext()).setOnChange(mOnVideoFilterChange);
 
         mInitDone = true;
     }
@@ -230,7 +232,7 @@ public class NavigateTitleView extends TitleView implements OnDataChange, Accoun
             if (GeneralData.instance(getContext()).isOkButtonLongPressDisabled()) {
                 VideoFilterPresenter.instance(getContext()).show();
             } else {
-                VideoFilterPresenter.instance(getContext()).toggleFilter();
+                VideoFilterPresenter.instance(getContext()).toggleLengthFilter();
             }
             return true;
         });
@@ -310,7 +312,7 @@ public class NavigateTitleView extends TitleView implements OnDataChange, Accoun
     }
 
     /**
-     * The filter affects Home only
+     * Visible only in the sections affected by the filter
      */
     public void updateVideoFilterVisibility() {
         if (mVideoFilterView == null) {
@@ -318,18 +320,20 @@ public class NavigateTitleView extends TitleView implements OnDataChange, Accoun
         }
 
         boolean isButtonEnabled = MainUIData.instance(getContext()).isTopButtonEnabled(MainUIData.TOP_BUTTON_VIDEO_FILTER);
-        boolean isHome = BrowsePresenter.instance(getContext()).isHomeSection();
+        boolean isSectionFilterable = BrowsePresenter.instance(getContext()).isSectionFilterable();
 
-        mVideoFilterView.setVisibility(isButtonEnabled && isHome ? mSearchVisibility : View.GONE);
+        mVideoFilterView.setVisibility(isButtonEnabled && isSectionFilterable ? mSearchVisibility : View.GONE);
     }
 
     private void updateVideoFilter() {
         updateVideoFilterVisibility();
 
-        if (VideoLengthData.instance(getContext()).isFilterEnabled()) {
+        String label = VideoFilterPresenter.instance(getContext()).getLabel();
+
+        if (!label.isEmpty()) {
             int accentColor = ContextCompat.getColor(getContext(), Helpers.getThemeAttr(getContext(), R.attr.brandAccentColor));
             mVideoFilterView.setOrbColors(new Colors(accentColor, accentColor, mVideoFilterColors.iconColor));
-            mVideoFilterView.setOrbIcon(createTextIcon(VideoFilterPresenter.instance(getContext()).getLimitsLabel()));
+            mVideoFilterView.setOrbIcon(createTextIcon(label));
         } else {
             mVideoFilterView.setOrbColors(mVideoFilterColors);
             mVideoFilterView.setOrbIcon(ContextCompat.getDrawable(getContext(), R.drawable.browse_title_video_filter));
@@ -347,11 +351,18 @@ public class NavigateTitleView extends TitleView implements OnDataChange, Accoun
         paint.setColor(Color.WHITE);
         paint.setTypeface(Typeface.DEFAULT_BOLD);
         paint.setTextAlign(Paint.Align.CENTER);
-        paint.setTextSize(size * 0.4f);
-        paint.setTextSize(paint.getTextSize() * Math.min(maxTextWidth / paint.measureText(text), 1));
 
+        String[] lines = text.split("\n");
+        float lineHeight = size * (lines.length > 1 ? 0.33f : 0.4f);
         Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-        new Canvas(bitmap).drawText(text, size / 2f, (size - paint.ascent() - paint.descent()) / 2f, paint);
+        Canvas canvas = new Canvas(bitmap);
+
+        for (int i = 0; i < lines.length; i++) {
+            paint.setTextSize(lineHeight);
+            paint.setTextSize(lineHeight * Math.min(maxTextWidth / paint.measureText(lines[i]), 1));
+            float centerY = size / 2f + (i - (lines.length - 1) / 2f) * lineHeight;
+            canvas.drawText(lines[i], size / 2f, centerY - (paint.ascent() + paint.descent()) / 2f, paint);
+        }
 
         return new BitmapDrawable(getResources(), bitmap);
     }

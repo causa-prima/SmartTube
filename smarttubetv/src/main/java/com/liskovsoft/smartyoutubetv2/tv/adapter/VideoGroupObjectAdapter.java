@@ -10,7 +10,9 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 public class VideoGroupObjectAdapter extends ObjectAdapter {
@@ -18,6 +20,8 @@ public class VideoGroupObjectAdapter extends ObjectAdapter {
     private final List<Video> mVideoItems = new ArrayList<>();
     // CopyOnWriteArrayList to fix Fatal Exception: java.lang.ArrayIndexOutOfBoundsException: length=10; index=-1
     private final List<VideoGroup> mVideoGroups = new CopyOnWriteArrayList<>(); // keep groups from being garbage collected
+    // How many videos of each group are already processed. The late ones are removed from the adapter but not from the group.
+    private final Map<VideoGroup, Integer> mGroupSizes = new HashMap<>();
     private static final int TYPE_ADD = 0;
     private static final int TYPE_REMOVE = 1;
     private static final int TYPE_SYNC = 2;
@@ -98,11 +102,14 @@ public class VideoGroupObjectAdapter extends ObjectAdapter {
         int begin = mVideoItems.size();
 
         if (mVideoGroups.contains(group)) {
-            mVideoItems.addAll(0, group.getVideos().subList(begin, group.getVideos().size()));
+            int end = group.getVideos().size();
+            mVideoItems.addAll(0, group.getVideos().subList(Math.min(mGroupSizes.get(group), end), end));
         } else {
             mVideoItems.addAll(0, group.getVideos());
             mVideoGroups.add(0, group);
         }
+
+        mGroupSizes.put(group, group.getVideos().size());
 
         // Fix double item blinking by specifying exact range
         notifyItemRangeInserted(0, mVideoItems.size() - begin);
@@ -113,15 +120,13 @@ public class VideoGroupObjectAdapter extends ObjectAdapter {
 
         if (mVideoGroups.contains(group)) {
             int end = group.getVideos().size();
-            if (begin > end) {
-                mVideoItems.addAll(group.getVideos());
-            } else {
-                mVideoItems.addAll(group.getVideos().subList(begin, end));
-            }
+            mVideoItems.addAll(group.getVideos().subList(Math.min(mGroupSizes.get(group), end), end));
         } else {
             mVideoItems.addAll(group.getVideos());
             mVideoGroups.add(group);
         }
+
+        mGroupSizes.put(group, group.getVideos().size());
 
         // Fix double item blinking by specifying exact range
         notifyItemRangeInserted(begin, mVideoItems.size() - begin);
@@ -169,6 +174,7 @@ public class VideoGroupObjectAdapter extends ObjectAdapter {
         int itemCount = mVideoItems.size();
         mVideoItems.clear();
         mVideoGroups.clear();
+        mGroupSizes.clear();
         if (itemCount != 0) {
             // NOTE: Crashes RecycleView IndexOutOfBoundsException when doing add immediately after clear
             notifyItemRangeRemoved(0, itemCount);
@@ -200,6 +206,41 @@ public class VideoGroupObjectAdapter extends ObjectAdapter {
         }
     }
 
+    /**
+     * NOTE: don't rely on the groups of the videos. E.g. the queue contains videos from Home.
+     */
+    public boolean isFilterable() {
+        return !mVideoGroups.isEmpty() && mVideoGroups.get(0).isFilterable();
+    }
+
+    /**
+     * Removes only the cards of the videos that no longer fit the end time.<br/>
+     * The groups should stay complete. They're shared between the screens and used to find the next video.
+     */
+    public void removeLate() {
+        if (!isFilterable()) {
+            return;
+        }
+
+        int size = mVideoItems.size();
+
+        for (int i = size - 1; i >= 0; i--) {
+            if (mVideoItems.get(i).isLate()) {
+                removeLate(i);
+            }
+        }
+
+        // The button is useless without the videos
+        if (mVideoItems.size() == 1 && size > 1 && mVideoItems.get(0).isContinuation()) {
+            removeLate(0);
+        }
+    }
+
+    private void removeLate(int index) {
+        mVideoItems.remove(index);
+        notifyItemRangeRemoved(index, 1);
+    }
+
     public void sync(VideoGroup group) {
         for (Video video : group.getVideos()) {
             // Search for multiple occurrences (e.g. History section)
@@ -221,7 +262,12 @@ public class VideoGroupObjectAdapter extends ObjectAdapter {
 
     private void removeFromGroup(Video video) {
         if (video != null && video.getGroup() != null) {
-            video.getGroup().remove(video);
+            VideoGroup group = video.getGroup();
+            group.remove(video);
+
+            if (mGroupSizes.containsKey(group)) {
+                mGroupSizes.put(group, Math.min(mGroupSizes.get(group), group.getVideos().size()));
+            }
         }
     }
 

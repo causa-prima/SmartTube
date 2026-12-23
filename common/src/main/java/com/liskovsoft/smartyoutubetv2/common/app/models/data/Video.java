@@ -572,6 +572,17 @@ public final class Video {
         return isChannel() && cardImageUrl == null;
     }
 
+    /**
+     * @return the latest time to start the video and finish it before the end time. Zero if there is no limit.
+     */
+    public long getLatestStartMs() {
+        return getGroup() != null ? getGroup().getLatestStartMs(this) : 0;
+    }
+
+    public boolean isLate() {
+        return getGroup() != null && getGroup().isLate(this);
+    }
+
     public boolean isFullLive() {
         return isLive && startSegmentNum == 0;
     }
@@ -783,7 +794,9 @@ public final class Video {
         subscriberCount = metadata.getSubscriberCount();
         notificationStates = metadata.getNotificationStates();
         author = metadata.getAuthor();
-        durationMs = metadata.getDurationMs();
+        if (metadata.getDurationMs() > 0) { // keep the known length, the metadata may lack it
+            durationMs = metadata.getDurationMs();
+        }
         mediaItem = toMediaItem(); // Fix subscribe during playback (see PlayerUIController.callMediaItemObservable)
         isSynced = true;
     }

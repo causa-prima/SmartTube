@@ -1,7 +1,9 @@
 package com.liskovsoft.smartyoutubetv2.tv.ui.widgets.complexcardview;
 
 import android.content.Context;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.util.AttributeSet;
 import android.view.View;
 import android.view.ViewGroup;
@@ -14,6 +16,7 @@ import android.widget.TextView;
 
 import com.bumptech.glide.Glide;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+import com.liskovsoft.smartyoutubetv2.common.prefs.EndTimeData;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.smartyoutubetv2.tv.R;
 import com.liskovsoft.smartyoutubetv2.tv.ui.widgets.embedplayer.EmbedPlayerView;
@@ -23,6 +26,9 @@ import java.lang.ref.WeakReference;
 
 public class ComplexImageView extends RelativeLayout {
     private static final long PLAYER_START_DELAY_MS = 2_000;
+    private static final long EXPIRATION_MS = 60_000;
+    private static final long EXPIRATION_FRAME_MS = 200; // about one pixel
+    private static final int EXPIRED_COLOR = Color.argb(190, 0, 0, 0);
     private ImageView mMainImage;
     private ImageView mPreviewImage;
     private EmbedPlayerView mPreviewPlayer;
@@ -36,6 +42,9 @@ public class ComplexImageView extends RelativeLayout {
     private WeakReference<Video> mVideo;
     private boolean mIsPreviewUrlEnabled;
     private boolean mMute;
+    private final Paint mExpiredPaint = new Paint();
+    private final Runnable mInvalidate = this::invalidate;
+    private long mExpirationTimeMs;
 
     public ComplexImageView(Context context) {
         super(context);
@@ -59,6 +68,7 @@ public class ComplexImageView extends RelativeLayout {
         mProgressBar = findViewById(R.id.clip_progress);
         mProgressContainer = findViewById(R.id.clip_info);
         mPreviewContainer = findViewById(R.id.preview_container);
+        mExpiredPaint.setColor(EXPIRED_COLOR);
     }
 
     /**
@@ -85,6 +95,8 @@ public class ComplexImageView extends RelativeLayout {
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+
+        removeCallbacks(mInvalidate);
 
         stopPlayback();
     }
@@ -124,6 +136,40 @@ public class ComplexImageView extends RelativeLayout {
             mProgressBar.setVisibility(View.VISIBLE);
         } else {
             mProgressBar.setVisibility(View.INVISIBLE);
+        }
+    }
+
+    /**
+     * Darkens the image from right to left during the last minute before the specified time
+     * @param timeMs zero - never
+     */
+    public void setExpirationTime(long timeMs) {
+        if (mExpirationTimeMs != timeMs) {
+            mExpirationTimeMs = timeMs;
+            removeCallbacks(mInvalidate);
+            invalidate();
+        }
+    }
+
+    @Override
+    protected void dispatchDraw(Canvas canvas) {
+        super.dispatchDraw(canvas);
+
+        // The end time may be reset while the card is hidden
+        if (mExpirationTimeMs == 0 || !EndTimeData.instance(getContext()).isActive()) {
+            return;
+        }
+
+        removeCallbacks(mInvalidate);
+
+        long remainingMs = Math.max(mExpirationTimeMs - System.currentTimeMillis(), 0);
+
+        if (remainingMs < EXPIRATION_MS) {
+            canvas.drawRect(getWidth() * remainingMs / (float) EXPIRATION_MS, 0, getWidth(), getHeight(), mExpiredPaint);
+        }
+
+        if (remainingMs > 0) {
+            postDelayed(mInvalidate, Math.max(remainingMs - EXPIRATION_MS, EXPIRATION_FRAME_MS));
         }
     }
 

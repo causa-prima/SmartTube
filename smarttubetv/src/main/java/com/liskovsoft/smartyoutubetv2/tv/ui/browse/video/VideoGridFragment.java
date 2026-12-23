@@ -35,6 +35,7 @@ import java.util.List;
 public class VideoGridFragment extends GridFragment implements VideoSection {
     private static final String TAG = VideoGridFragment.class.getSimpleName();
     private static final int RESTORE_MAX_SIZE = 10_000;
+    private static final int RESTORE_MAX_FILTERED_SCROLLS = 2; // each one may load many pages
     private VideoGroupObjectAdapter mGridAdapter;
     private final List<VideoGroup> mPendingUpdates = new ArrayList<>();
     private UriBackgroundManager mBackgroundManager;
@@ -42,6 +43,7 @@ public class VideoGridFragment extends GridFragment implements VideoSection {
     private VideoCardPresenter mCardPresenter;
     private int mSelectedItemIndex = -1;
     private Video mSelectedItem;
+    private int mRestoreScrolls;
     private float mVideoGridScale;
     private final Runnable mRestoreTask = this::restorePosition;
 
@@ -151,7 +153,7 @@ public class VideoGridFragment extends GridFragment implements VideoSection {
         }
 
         // Smooth remove animation
-        if (action == VideoGroup.ACTION_REMOVE || action == VideoGroup.ACTION_REMOVE_AUTHOR) {
+        if (action == VideoGroup.ACTION_REMOVE || action == VideoGroup.ACTION_REMOVE_AUTHOR || action == VideoGroup.ACTION_REMOVE_LATE) {
             updateInt(group);
             return;
         }
@@ -179,6 +181,9 @@ public class VideoGridFragment extends GridFragment implements VideoSection {
         } else if (action == VideoGroup.ACTION_REMOVE_AUTHOR) {
             mGridAdapter.removeAuthor(group);
             return;
+        } else if (action == VideoGroup.ACTION_REMOVE_LATE) {
+            mGridAdapter.removeLate();
+            return;
         } else if (action == VideoGroup.ACTION_SYNC) {
             mGridAdapter.sync(group);
             return;
@@ -193,11 +198,28 @@ public class VideoGridFragment extends GridFragment implements VideoSection {
         restorePosition();
     }
 
+    @Override
+    public void onDestroyView() {
+        super.onDestroyView();
+
+        Utils.removeCallbacks(mRestoreTask); // don't load the pages into another section
+        mRestoreScrolls = 0;
+    }
+
     private void restorePosition() {
         setPosition(mSelectedItemIndex);
         selectItem(mSelectedItem);
 
+        boolean isFiltered = mGridAdapter != null && mGridAdapter.isFilterable() && VideoGroup.isAnyFilterActive();
+
+        // The item may be filtered out. Don't load the whole section.
+        if (isFiltered && mRestoreScrolls >= RESTORE_MAX_FILTERED_SCROLLS) {
+            mSelectedItemIndex = -1;
+            mSelectedItem = null;
+        }
+
         if ((mSelectedItemIndex == -1 && mSelectedItem == null) || mGridAdapter == null || mGridAdapter.size() > RESTORE_MAX_SIZE) {
+            mRestoreScrolls = 0;
             LoadingManager.showLoading(getContext(), false);
             return;
         }
@@ -207,6 +229,11 @@ public class VideoGridFragment extends GridFragment implements VideoSection {
             TickleManager.instance().runTask(mRestoreTask, 500);
         } else {
             mMainPresenter.onScrollEnd((Video) mGridAdapter.get(mGridAdapter.size() - 1));
+
+            if (isFiltered) { // there is no update if the next pages contain no matches
+                mRestoreScrolls++;
+                TickleManager.instance().runTask(mRestoreTask, 500);
+            }
         }
 
         // Run after all rx handlers
