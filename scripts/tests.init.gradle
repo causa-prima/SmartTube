@@ -6,3 +6,10 @@ allprojects {
         }
     }
 }
+
+// The Android version of Conscrypt can't be loaded on the host. Robolectric contains its own one.
+allprojects {
+    configurations.matching { it.name.endsWith('UnitTestRuntimeClasspath') }.all {
+        exclude group: 'org.conscrypt', module: 'conscrypt-android'
+    }
+}

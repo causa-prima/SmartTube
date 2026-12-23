@@ -116,7 +116,8 @@ jobs:
         working-directory: app
         run: >
           ./gradlew -I ../automation/scripts/tests.init.gradle :common:testStbetaDebugUnitTest
-          --tests '*EndTime*' --tests '*VideoLength*' --tests '*VideoGroupDuplicates*' --tests '*SuggestionsController*'
+          --tests '*EndTime*' --tests '*VideoLength*' --tests '*VideoGroupDuplicates*' --tests '*SuggestionsController*' --tests '*FilteredGroup*' --tests '*VideoFilter*'
+          :smarttubetv:testStbetaDebugUnitTest --tests '*VideoGroupObjectAdapter*'
 
       # NOTE: a separate call, the Firebase plugin depends on the task names
       - name: Build
