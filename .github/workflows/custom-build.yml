@@ -1,0 +1,181 @@
+name: Custom build
+
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Upstream tag, branch or commit (empty: the newest beta)'
+        default: ''
+      force:
+        description: 'Build even if nothing changed'
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency: custom-build
+
+# Enables pipefail, otherwise a failed script in a pipe goes unnoticed
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      version_name: ${{ steps.plan.outputs.version_name }}
+      version_code: ${{ steps.plan.outputs.version_code }}
+      upstream_code: ${{ steps.plan.outputs.upstream_code }}
+      number: ${{ steps.plan.outputs.number }}
+      inputs: ${{ steps.plan.outputs.inputs }}
+      base_name: ${{ steps.base.outputs.name }}
+    steps:
+      - name: Checkout scripts
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          path: automation
+          persist-credentials: false
+
+      - name: Checkout branches
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: custom
+          path: app
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Find the upstream version
+        id: base
+        working-directory: app
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          . ../automation/scripts/config.sh
+          # Betas look like 33.05, stable versions like 33.05s
+          name=${REF:-$(git ls-remote --tags --refs "$UPSTREAM_URL" | sed 's|.*refs/tags/||' | grep -E '^[0-9]+\.[0-9]+$' | sort -V | tail -1)}
+          git fetch -q "$UPSTREAM_URL" "$name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse 'FETCH_HEAD^{commit}')" >> "$GITHUB_OUTPUT"
+
+      - name: Decide whether to build
+        id: plan
+        working-directory: app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.base.outputs.name }}
+          COMMIT: ${{ steps.base.outputs.commit }}
+          FORCE: ${{ inputs.force || 'false' }}
+        run: |
+          . ../automation/scripts/config.sh
+          if gh release view -R "$GITHUB_REPOSITORY" --json tagName >/dev/null 2>&1; then
+            gh release download -R "$GITHUB_REPOSITORY" -p custom.json -O ../previous.json
+          fi
+          git fetch -q "$UPSTREAM_URL" master
+          upstream=$(git rev-parse FETCH_HEAD)
+          contains=true; commits=()
+          for branch in $BRANCHES; do
+            commits+=("$(git rev-parse "origin/$branch")")
+            git merge-base --is-ancestor "$(git merge-base "$upstream" "origin/$branch")" "$COMMIT" || contains=false
+          done
+          git show "$COMMIT:smarttubetv/build.gradle" > ../base.gradle
+          python3 ../automation/scripts/plan.py ../previous.json "$NAME" "$COMMIT" ../base.gradle "$contains" "$FORCE" "${commits[@]}" | tee -a "$GITHUB_OUTPUT"
+          grep '^reason=' "$GITHUB_OUTPUT" | cut -d= -f2- >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Merge the features
+        if: steps.plan.outputs.build == 'true'
+        working-directory: app
+        env:
+          COMMIT: ${{ steps.base.outputs.commit }}
+          VERSION_NAME: ${{ steps.plan.outputs.version_name }}
+          VERSION_CODE: ${{ steps.plan.outputs.version_code }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          ../automation/scripts/compose.sh "$COMMIT" origin/
+          git submodule update -q --init --recursive
+          sed -i "s/versionCode [0-9]*/versionCode $VERSION_CODE/; s/versionName \".*\"/versionName \"$VERSION_NAME\"/" smarttubetv/build.gradle
+          chmod +x gradlew
+
+      - name: Set up JDK 17
+        if: steps.plan.outputs.build == 'true'
+        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      # Only the tests of our features. An unrelated upstream test shouldn't block an update.
+      - name: Test
+        if: steps.plan.outputs.build == 'true'
+        working-directory: app
+        run: >
+          ./gradlew -I ../automation/scripts/tests.init.gradle :common:testStbetaDebugUnitTest
+          --tests '*EndTime*' --tests '*VideoLength*' --tests '*VideoGroupDuplicates*'
+
+      # NOTE: a separate call, the Firebase plugin depends on the task names
+      - name: Build
+        if: steps.plan.outputs.build == 'true'
+        working-directory: app
+        run: ./gradlew :smarttubetv:assembleStcustomRelease
+
+      - name: Upload unsigned files
+        if: steps.plan.outputs.build == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: unsigned
+          path: app/smarttubetv/build/outputs/apk/stcustom/release/*.apk
+          if-no-files-found: error
+          retention-days: 3
+
+  release:
+    needs: build
+    if: needs.build.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release # contains the signing key, only for the automation branch
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION_NAME: ${{ needs.build.outputs.version_name }}
+      VERSION_CODE: ${{ needs.build.outputs.version_code }}
+      UPSTREAM_CODE: ${{ needs.build.outputs.upstream_code }}
+      NUMBER: ${{ needs.build.outputs.number }}
+      INPUTS: ${{ needs.build.outputs.inputs }}
+      BASE_NAME: ${{ needs.build.outputs.base_name }}
+    steps:
+      - name: Checkout scripts
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Download unsigned files
+        run: gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n unsigned -D apk
+
+      - name: Sign
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          trap 'rm -f "$RUNNER_TEMP/release.p12"' EXIT
+          base64 --decode <<< "$SIGNING_KEY" > "$RUNNER_TEMP/release.p12"
+          scripts/sign.sh apk "$RUNNER_TEMP/release.p12"
+
+      - name: Publish
+        run: |
+          . scripts/config.sh
+          tag="custom-$VERSION_NAME"
+          gh release download -R "$GITHUB_REPOSITORY" -p custom.json -O previous.json || true
+          gh release view "$BASE_NAME" -R "$UPSTREAM_REPO" --json body -q .body > notes.txt || : > notes.txt
+          python3 scripts/manifest.py previous.json notes.txt "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag" custom.json
+          gh release create "$tag" apk/*.apk custom.json -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "SmartTube custom $VERSION_NAME" --notes "Personal build of SmartTube $BASE_NAME with additional features. Not an official release."

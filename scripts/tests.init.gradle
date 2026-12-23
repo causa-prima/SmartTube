@@ -1,0 +1,8 @@
+// Robolectric 4.6.1 (pinned by SmartTube) can't run on Java 17
+allprojects {
+    configurations.all {
+        resolutionStrategy.eachDependency { d ->
+            if (d.requested.group == 'org.robolectric' && d.requested.name != 'nativeruntime-dist-compat') { d.useVersion '4.11.1' }
+        }
+    }
+}
