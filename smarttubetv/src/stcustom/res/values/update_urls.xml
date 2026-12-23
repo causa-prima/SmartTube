@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Official updates have another package name and signature, they can't replace this build -->
-    <string-array name="update_urls" />
+    <!-- Official updates have another package name and signature, they can't replace this build. Use the releases of the fork. -->
+    <string-array name="update_urls">
+        <item>https://github.com/causa-prima/SmartTube/releases/latest/download/custom.json</item>
+    </string-array>
 </resources>
