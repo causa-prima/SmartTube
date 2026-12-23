@@ -783,7 +783,9 @@ public final class Video {
         subscriberCount = metadata.getSubscriberCount();
         notificationStates = metadata.getNotificationStates();
         author = metadata.getAuthor();
-        durationMs = metadata.getDurationMs();
+        if (metadata.getDurationMs() > 0) { // keep the known length, the metadata may lack it
+            durationMs = metadata.getDurationMs();
+        }
         mediaItem = toMediaItem(); // Fix subscribe during playback (see PlayerUIController.callMediaItemObservable)
         isSynced = true;
     }
