@@ -46,6 +46,8 @@ public abstract class MultipleRowsFragment extends RowsSupportFragment implement
     private ArrayObjectAdapter mRowsAdapter;
     private ListRowPresenter mRowPresenter;
     private Map<Integer, VideoGroupObjectAdapter> mVideoGroupAdapters;
+    // Keep the groups. An opened video may still need them.
+    private final List<VideoGroupObjectAdapter> mLateAdapters = new ArrayList<>();
     private final List<VideoGroup> mPendingUpdates = new ArrayList<>();
     private VideoGroupPresenter mMainPresenter;
     private VideoCardPresenter mCardPresenter;
@@ -121,6 +123,8 @@ public abstract class MultipleRowsFragment extends RowsSupportFragment implement
         if (mVideoGroupAdapters != null) {
             mVideoGroupAdapters.clear();
         }
+
+        mLateAdapters.clear();
 
         // Reset the position (bug appeared after fragment been reused)
         setPosition(mChannelHeaderCallback != null ? 1 : 0);
@@ -233,6 +237,16 @@ public abstract class MultipleRowsFragment extends RowsSupportFragment implement
                 adapter.remove(group);
             }
             return;
+        } else if (action == VideoGroup.ACTION_REMOVE_LATE) {
+            for (int id : new ArrayList<>(mVideoGroupAdapters.keySet())) {
+                VideoGroupObjectAdapter adapter = mVideoGroupAdapters.get(id);
+                adapter.removeLate();
+                if (adapter.isEmpty()) {
+                    mLateAdapters.add(adapter);
+                    removeById(id);
+                }
+            }
+            return;
         } else if (action == VideoGroup.ACTION_SYNC) {
             VideoGroupObjectAdapter adapter = mVideoGroupAdapters.get(group.getId());
             if (adapter != null) {
@@ -254,6 +268,12 @@ public abstract class MultipleRowsFragment extends RowsSupportFragment implement
             int videoGroupId = group.getId(); // Create unique int from category.
 
             VideoGroupObjectAdapter videoGroupAdapter = new VideoGroupObjectAdapter(group, group.isShorts() ? mShortsPresenter : mCardPresenter);
+            videoGroupAdapter.removeLate(); // the row was removed while its next page was loading
+
+            if (videoGroupAdapter.isEmpty()) {
+                mLateAdapters.add(videoGroupAdapter);
+                return;
+            }
 
             mVideoGroupAdapters.put(videoGroupId, videoGroupAdapter);
 

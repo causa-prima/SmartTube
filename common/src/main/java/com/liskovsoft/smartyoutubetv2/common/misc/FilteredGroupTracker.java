@@ -11,12 +11,13 @@ import java.util.Set;
  * Decides how many pages are loaded to fill the groups when most of the videos are filtered out
  */
 public class FilteredGroupTracker {
-    private static final int MIN_NEW_VIDEOS = 10; // most tiny ui has 8 cards in a row
-    // A strict filter may never fill the group
-    private static final int MAX_PAGES = 10;
+    // Most tiny ui has 8 cards in a row or 24 in grid
+    private static final int MIN_NEW_VIDEOS = 10;
+    private static final int MIN_NEW_GRID_VIDEOS = 24;
     private static final int MAX_EMPTY_PAGES = 3;
     private final Map<VideoGroup, Progress> mGroups = new HashMap<>();
     private final Set<VideoGroup> mExhaustedGroups = new HashSet<>();
+    private final int mMaxPages;
 
     private static class Progress {
         private final int mInitialSize;
@@ -28,6 +29,13 @@ public class FilteredGroupTracker {
             mInitialSize = initialSize;
             mLastSize = initialSize;
         }
+    }
+
+    /**
+     * @param maxPages a strict filter may never fill the group
+     */
+    public FilteredGroupTracker(int maxPages) {
+        mMaxPages = maxPages;
     }
 
     /**
@@ -53,7 +61,7 @@ public class FilteredGroupTracker {
     /**
      * Call after each loaded page
      */
-    public boolean shouldContinue(VideoGroup group) {
+    public boolean shouldContinue(VideoGroup group, boolean isGrid) {
         Progress progress = mGroups.get(group);
 
         if (progress == null) { // the first page
@@ -66,8 +74,8 @@ public class FilteredGroupTracker {
         progress.mEmptyPages = size > progress.mLastSize ? 0 : progress.mEmptyPages + 1;
         progress.mLastSize = size;
 
-        boolean shouldContinue = size - progress.mInitialSize < MIN_NEW_VIDEOS &&
-                progress.mPages < MAX_PAGES && progress.mEmptyPages < MAX_EMPTY_PAGES;
+        boolean shouldContinue = size - progress.mInitialSize < (isGrid ? MIN_NEW_GRID_VIDEOS : MIN_NEW_VIDEOS) &&
+                progress.mPages < mMaxPages && progress.mEmptyPages < MAX_EMPTY_PAGES;
 
         if (progress.mEmptyPages >= MAX_EMPTY_PAGES) {
             mExhaustedGroups.add(group);

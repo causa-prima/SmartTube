@@ -14,7 +14,7 @@ public class VideoFilterEmptyError implements ErrorFragmentData {
 
     @Override
     public void onAction() {
-        VideoFilterPresenter.instance(mContext).disableFilter();
+        VideoFilterPresenter.instance(mContext).disableLengthFilter();
     }
 
     @Override
