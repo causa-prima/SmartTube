@@ -572,6 +572,17 @@ public final class Video {
         return isChannel() && cardImageUrl == null;
     }
 
+    /**
+     * @return the latest time to start the video and finish it before the end time. Zero if there is no limit.
+     */
+    public long getLatestStartMs() {
+        return getGroup() != null ? getGroup().getLatestStartMs(this) : 0;
+    }
+
+    public boolean isLate() {
+        return getGroup() != null && getGroup().isLate(this);
+    }
+
     public boolean isFullLive() {
         return isLive && startSegmentNum == 0;
     }

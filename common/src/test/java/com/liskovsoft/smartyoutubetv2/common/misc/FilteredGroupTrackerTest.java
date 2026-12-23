@@ -18,7 +18,7 @@ import static org.junit.Assert.assertTrue;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28)
 public class FilteredGroupTrackerTest {
-    private final FilteredGroupTracker mTracker = new FilteredGroupTracker();
+    private final FilteredGroupTracker mTracker = new FilteredGroupTracker(7);
     private final List<Video> mVideos = new ArrayList<>();
     private final VideoGroup mGroup = VideoGroup.from(mVideos);
 
@@ -81,6 +81,12 @@ public class FilteredGroupTrackerTest {
     }
 
     @Test
+    public void gridNeedsMoreVideos() {
+        assertTrue(loadPage(23, true));
+        assertFalse(loadPage(1, true));
+    }
+
+    @Test
     public void numberOfPagesIsLimited() {
         mTracker.start(mGroup);
         int pages = 1;
@@ -89,14 +95,18 @@ public class FilteredGroupTrackerTest {
             pages++;
         }
 
-        assertEquals(10, pages);
+        assertEquals(7, pages);
     }
 
     private boolean loadPage(int newVideos) {
+        return loadPage(newVideos, false);
+    }
+
+    private boolean loadPage(int newVideos, boolean isGrid) {
         for (int i = 0; i < newVideos; i++) {
             mVideos.add(new Video());
         }
 
-        return mTracker.shouldContinue(mGroup);
+        return mTracker.shouldContinue(mGroup, isGrid);
     }
 }

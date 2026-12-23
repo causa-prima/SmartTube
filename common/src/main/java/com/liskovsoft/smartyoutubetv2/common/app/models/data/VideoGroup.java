@@ -9,6 +9,7 @@ import com.liskovsoft.sharedutils.prefs.GlobalPreferences;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.VideoStateService;
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.VideoStateService.State;
 import com.liskovsoft.smartyoutubetv2.common.prefs.BlockedChannelData;
+import com.liskovsoft.smartyoutubetv2.common.prefs.EndTimeData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.VideoLengthData;
 
 import java.util.ArrayList;
@@ -32,6 +33,10 @@ public class VideoGroup {
      * Add at the begin of the existing group
      */
     public static final int ACTION_PREPEND = 5;
+    /**
+     * Remove videos that no longer fit the end time. The content of the group is ignored.
+     */
+    public static final int ACTION_REMOVE_LATE = 6;
     private static final String TAG = VideoGroup.class.getSimpleName();
     private int mId;
     private String mTitle;
@@ -41,6 +46,7 @@ public class VideoGroup {
     private int mPosition = -1;
     private int mAction = ACTION_APPEND;
     private int mType = -1;
+    private boolean mIsFilterable;
     public boolean isQueue;
 
     public static VideoGroup from(BrowseSection section) {
@@ -456,7 +462,7 @@ public class VideoGroup {
 
     public void add(int idx, Video video) {
         if (video == null || video.isEmpty() || isChannelBlocked(video) || isWatchedSuggestion(video) ||
-                isHiddenByLength(video)) {
+                isHiddenByFilter(video)) {
             return;
         }
 
@@ -497,14 +503,81 @@ public class VideoGroup {
     }
 
     /**
-     * NOTE: Home only. Playlists, history, queue etc should stay complete.
+     * Apply the length and the end time filters to the group that isn't filtered by default e.g. suggestions
      */
-    private boolean isHiddenByLength(Video video) {
-        if (getType() != MediaGroup.TYPE_HOME || video.isContinuationButton()) {
-            return false;
+    public void makeFilterable() {
+        mIsFilterable = true;
+
+        if (mVideos == null) {
+            return;
         }
 
-        return VideoLengthData.instance(GlobalPreferences.context()).isHidden(video.getDurationMs());
+        List<Video> visibleVideos = new ArrayList<>();
+
+        for (Video video : mVideos) {
+            if (!isHiddenByFilter(video)) {
+                visibleVideos.add(video);
+            }
+        }
+
+        mVideos = visibleVideos;
+    }
+
+    /**
+     * NOTE: Playlists, history, queue etc should stay complete.
+     */
+    public boolean isFilterable() {
+        // The section is more precise. A pinned section may contain a group of any type.
+        return mIsFilterable || isFilterableType(mSection != null ? mSection.getId() : getType());
+    }
+
+    public static boolean isFilterableType(int type) {
+        switch (type) {
+            case MediaGroup.TYPE_HOME:
+            case MediaGroup.TYPE_TRENDING:
+            case MediaGroup.TYPE_GAMING:
+            case MediaGroup.TYPE_MUSIC:
+            case MediaGroup.TYPE_NEWS:
+            case MediaGroup.TYPE_SPORTS:
+            case MediaGroup.TYPE_KIDS_HOME:
+            case MediaGroup.TYPE_SUBSCRIPTIONS:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Some videos may be hidden right now
+     */
+    public boolean isFiltered() {
+        return isFilterable() && isAnyFilterActive();
+    }
+
+    public static boolean isAnyFilterActive() {
+        return VideoLengthData.instance(GlobalPreferences.context()).isFilterEnabled() ||
+                EndTimeData.instance(GlobalPreferences.context()).isActive();
+    }
+
+    private boolean canBeFiltered(Video video) {
+        // Liked music is opened from the group of its row, see ChannelUploadsPresenter
+        return isFilterable() && !video.isContinuationButton() && !Video.PLAYLIST_LIKED_MUSIC.equals(video.playlistId);
+    }
+
+    /**
+     * @return the latest time to start the video. Zero if there is no limit.
+     */
+    long getLatestStartMs(Video video) {
+        return canBeFiltered(video) ? EndTimeData.instance(GlobalPreferences.context()).getLatestStartMs(video.getDurationMs()) : 0;
+    }
+
+    boolean isLate(Video video) {
+        return canBeFiltered(video) && EndTimeData.instance(GlobalPreferences.context()).isLate(video.getDurationMs());
+    }
+
+    private boolean isHiddenByFilter(Video video) {
+        return canBeFiltered(video) && (VideoLengthData.instance(GlobalPreferences.context()).isHidden(video.getDurationMs()) ||
+                EndTimeData.instance(GlobalPreferences.context()).isHidden(video.getDurationMs()));
     }
 
     private boolean isWatchedSuggestion(Video video) {

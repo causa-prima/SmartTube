@@ -82,6 +82,11 @@ public class EmbedPlayerView extends PlayerView implements PlaybackView {
     }
 
     @Override
+    public boolean removeLateSuggestions() {
+        return false;
+    }
+
+    @Override
     public int getSuggestionsIndex(VideoGroup group) {
         return 0;
     }

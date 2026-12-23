@@ -26,8 +26,11 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.SeekBarSegme
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.ui.UiOptionItem;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.PlaybackPresenter;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.VideoFilterPresenter;
 import com.liskovsoft.smartyoutubetv2.common.misc.BrowseProcessorManager;
+import com.liskovsoft.smartyoutubetv2.common.misc.FilteredGroupTracker;
 import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
+import com.liskovsoft.smartyoutubetv2.common.prefs.EndTimeData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.GeneralData;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
@@ -47,8 +50,14 @@ public class SuggestionsController extends BasePlayerController {
     private int mFocusCount;
     private int mNextRetryCount;
     private List<ChapterItem> mChapters;
+    private final FilteredGroupTracker mFilteredGroups = new FilteredGroupTracker(MAX_FILTERED_PAGES);
+    private boolean mHasFilterableGroup;
+    private boolean mHasPlaylistGroup;
+    private boolean mIsEndTimeMessagePending;
+    private final Runnable mUpdateEndTime = this::updateEndTime;
     private final Runnable mChapterHandler = this::startChapterNotificationServiceIfNeededInt;
     private static final int MAX_PLAYLIST_CONTINUATIONS = 20;
+    private static final int MAX_FILTERED_PAGES = 3; // there are many rows and they're loaded for every video
     private static final int CHAPTER_NOTIFICATION_Id = 565;
 
     private interface OnVideoGroup {
@@ -71,6 +80,7 @@ public class SuggestionsController extends BasePlayerController {
         // Remote control fix. Slow network fix. Suggestions may still be loading.
         // This could lead to changing current video info (title, id etc) to wrong one.
         disposeActions();
+        mIsEndTimeMessagePending = false;
         //mCurrentGroup = video.getGroup(); // disable garbage collected
         //appendNextSectionVideoIfNeeded(video); // ConcurrentModificationException error
     }
@@ -81,6 +91,7 @@ public class SuggestionsController extends BasePlayerController {
     @Override
     public void onVideoLoaded(Video item) {
         loadSuggestions(item);
+        updateEndTime(); // the controls may already be visible
     }
 
     // Could make negative impact on the video load time.
@@ -92,11 +103,18 @@ public class SuggestionsController extends BasePlayerController {
     @Override
     public void onEngineReleased() {
         disposeActions();
+        Utils.removeCallbacks(mUpdateEndTime);
     }
 
     @Override
     public void onFinish() {
         disposeActions();
+        Utils.removeCallbacks(mUpdateEndTime);
+    }
+
+    @Override
+    public void onPlay() {
+        mIsEndTimeMessagePending = false; // the same video is played again
     }
 
     @Override
@@ -107,6 +125,10 @@ public class SuggestionsController extends BasePlayerController {
         }
 
         VideoGroup group = item.getGroup();
+
+        if (group != null && group.isFiltered() && !mFilteredGroups.start(group)) {
+            return; // already loading
+        }
 
         continueGroup(group);
     }
@@ -119,6 +141,7 @@ public class SuggestionsController extends BasePlayerController {
     @Override
     public void onControlsShown(boolean shown) {
         if (shown) {
+            updateEndTime();
             focusCurrentChapter();
         } else {
             startChapterNotificationServiceIfNeeded();
@@ -217,6 +240,7 @@ public class SuggestionsController extends BasePlayerController {
                         },
                         error -> {
                             Log.e(TAG, "continueGroup error: %s", error.getMessage());
+                            mFilteredGroups.stop(group);
                             if (getPlayer() != null) {
                                 getPlayer().showProgressBar(false);
                             }
@@ -359,7 +383,7 @@ public class SuggestionsController extends BasePlayerController {
 
         // Frees a lot of memory
         if (video.isRemote || !getPlayer().isSuggestionsShown()) {
-            getPlayer().clearSuggestions();
+            clearSuggestions();
         }
     }
 
@@ -382,7 +406,7 @@ public class SuggestionsController extends BasePlayerController {
             return;
         }
 
-        getPlayer().clearSuggestions(); // clear previous videos
+        clearSuggestions(); // clear previous videos
 
         appendChaptersIfNeeded(mediaItemMetadata);
 
@@ -427,10 +451,22 @@ public class SuggestionsController extends BasePlayerController {
                     }
                 }
 
+                // The current playlist should stay complete. Music videos usually have a hidden playlist, ignore it.
+                // There is no group if the video was opened as the next one.
+                boolean isPlaylist = groupIndex == 0 && video.hasPlaylist() &&
+                        (video.getGroup() == null || video.isMix() || video.belongsToSamePlaylistGroup());
+
+                if (isPlaylist) {
+                    mHasPlaylistGroup = true;
+                } else {
+                    videoGroup.makeFilterable();
+                    mHasFilterableGroup = true;
+                }
+
                 getPlayer().updateSuggestions(videoGroup);
                 mBrowseProcessor.process(videoGroup);
 
-                if (groupIndex == 0) {
+                if (groupIndex == 0 && !videoGroup.isFiltered()) {
                     focusAndContinueIfNeeded(videoGroup);
                 } else {
                     continueGroupIfNeeded(videoGroup);
@@ -591,6 +627,8 @@ public class SuggestionsController extends BasePlayerController {
         if (group != null) {
             // Make the index consistent with the other sections.
             group.setPosition(-1);
+
+            mHasFilterableGroup |= group.isFilterable();
             getPlayer().updateSuggestions(group);
             focusAndContinueIfNeeded(group, () -> findNextSectionVideoIfNeeded(video));
         }
@@ -668,8 +706,65 @@ public class SuggestionsController extends BasePlayerController {
             return;
         }
 
-        if (MediaServiceManager.instance().shouldContinueRowGroup(getContext(), group)) {
+        boolean shouldContinue = group.isFiltered() ? mFilteredGroups.shouldContinue(group, false) :
+                MediaServiceManager.instance().shouldContinueRowGroup(getContext(), group);
+
+        if (shouldContinue) {
             continueGroup(group, getPlayer().isSuggestionsShown());
+        }
+    }
+
+    private void clearSuggestions() {
+        mHasFilterableGroup = false;
+        mHasPlaylistGroup = false;
+        getPlayer().clearSuggestions();
+    }
+
+    /**
+     * Playback is over and the user is about to choose the next video
+     */
+    public void onPlaybackStopped() {
+        mIsEndTimeMessagePending = true;
+
+        if (EndTimeData.instance(getContext()).isActive()) {
+            removeLateSuggestions();
+        }
+    }
+
+    /**
+     * The suggestions are loaded at the start of the video. They may no longer fit the end time.<br/>
+     * Runs every second while the player ui is visible and the end time is set
+     */
+    private void updateEndTime() {
+        Utils.removeCallbacks(mUpdateEndTime);
+
+        if (getPlayer() == null || !getPlayer().isOverlayShown() || !EndTimeData.instance(getContext()).isActive()) {
+            return;
+        }
+
+        removeLateSuggestions();
+
+        Utils.postDelayed(mUpdateEndTime, 1_000);
+    }
+
+    private void removeLateSuggestions() {
+        boolean hasSuggestions = getPlayer().removeLateSuggestions();
+
+        if (mIsEndTimeMessagePending) {
+            showEndTimeMessageIfNeeded(hasSuggestions || mHasPlaylistGroup || Playlist.instance().getNext() != null);
+        }
+    }
+
+    /**
+     * Tells the user once after the video that the end time is reached or nothing else fits
+     */
+    private void showEndTimeMessageIfNeeded(boolean hasOtherVideos) {
+        // Suggestions may be disabled or not loaded yet
+        boolean isEverythingFiltered = mHasFilterableGroup && !hasOtherVideos && !RxHelper.isAnyActionRunning(mActions);
+
+        if (EndTimeData.instance(getContext()).isOver() || isEverythingFiltered) {
+            mIsEndTimeMessagePending = false;
+            MessageHelpers.showLongMessage(getContext(), VideoFilterPresenter.instance(getContext()).getEndTimeMessage());
         }
     }
 
@@ -769,7 +864,10 @@ public class SuggestionsController extends BasePlayerController {
             }
         }
 
-        if (mNextRetryCount > 0) {
+        // A page could be completely filtered out
+        int maxRetries = group.isFiltered() ? MAX_FILTERED_PAGES : 1;
+
+        if (mNextRetryCount >= maxRetries) {
             mNextRetryCount = 0;
         } else {
             continueGroup(group, continuation -> findNextSectionVideoIfNeeded(video), getPlayer().isSuggestionsShown());
@@ -864,6 +962,7 @@ public class SuggestionsController extends BasePlayerController {
 
     private void disposeActions() {
         RxHelper.disposeActions(mActions);
+        mFilteredGroups.clear();
         mChapters = null;
         mNextSectionVideo = null;
         if (mBrowseProcessor != null) {

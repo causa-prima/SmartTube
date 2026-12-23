@@ -90,6 +90,10 @@ public class ComplexImageCardView extends ImageCardView {
         mComplexImageView.setProgress(percent);
     }
 
+    public void setExpirationTime(long timeMs) {
+        mComplexImageView.setExpirationTime(timeMs);
+    }
+
     @Override
     public void setSelected(boolean selected) {
         super.setSelected(selected);
