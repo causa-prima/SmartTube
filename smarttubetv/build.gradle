@@ -167,6 +167,12 @@ android {
             applicationId "org.smarttube.stable"
             targetSdkVersion project.properties.compileSdkVersion
         }
+        // Personal fork build. Installs next to the official app. The libraries don't know this flavor and use stbeta.
+        stcustom {
+            applicationId "org.smarttube.custom"
+            targetSdkVersion project.properties.compileSdkVersion
+            matchingFallbacks = ['stbeta']
+        }
         stfdroid {
             applicationId "app.smarttube.fdroid"
             minSdkVersion 21
