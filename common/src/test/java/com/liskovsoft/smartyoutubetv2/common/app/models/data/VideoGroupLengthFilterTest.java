@@ -13,9 +13,9 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
-import java.lang.reflect.Proxy;
 import java.util.Arrays;
 
+import static com.liskovsoft.smartyoutubetv2.common.app.models.data.FakeHelper.fake;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
@@ -59,10 +59,40 @@ public class VideoGroupLengthFilterTest {
 
     @Test
     public void otherSectionsAreUntouched() {
-        for (int type : new int[] {MediaGroup.TYPE_HISTORY, MediaGroup.TYPE_SUBSCRIPTIONS, MediaGroup.TYPE_USER_PLAYLISTS,
-                MediaGroup.TYPE_SUGGESTIONS, MediaGroup.TYPE_SEARCH, MediaGroup.TYPE_CHANNEL}) {
+        for (int type : new int[] {MediaGroup.TYPE_HISTORY, MediaGroup.TYPE_USER_PLAYLISTS, MediaGroup.TYPE_MY_VIDEOS,
+                MediaGroup.TYPE_SUGGESTIONS, MediaGroup.TYPE_SEARCH, MediaGroup.TYPE_CHANNEL, MediaGroup.TYPE_CHANNEL_UPLOADS,
+                MediaGroup.TYPE_LIVE, MediaGroup.TYPE_SHORTS, MediaGroup.TYPE_PLAYBACK_QUEUE, MediaGroup.TYPE_NOTIFICATIONS}) {
             assertEquals("Type " + type, 4, createGroup(type).getSize());
         }
+    }
+
+    @Test
+    public void discoveryPagesAndSubscriptionsAreFiltered() {
+        for (int type : new int[] {MediaGroup.TYPE_SUBSCRIPTIONS, MediaGroup.TYPE_TRENDING, MediaGroup.TYPE_GAMING,
+                MediaGroup.TYPE_MUSIC, MediaGroup.TYPE_NEWS, MediaGroup.TYPE_SPORTS, MediaGroup.TYPE_KIDS_HOME}) {
+            assertEquals("Type " + type, 1, createGroup(type).getSize());
+        }
+    }
+
+    @Test
+    public void pinnedSectionIsUntouchedWhateverItContains() {
+        BrowseSection pinned = new BrowseSection(12345, "Pinned", BrowseSection.TYPE_GRID, 0);
+
+        assertEquals(4, VideoGroup.from(createMediaGroup(MediaGroup.TYPE_SUBSCRIPTIONS), pinned).getSize());
+    }
+
+    @Test
+    public void filterCanBeEnabledForSuggestions() {
+        VideoGroup group = createGroup(MediaGroup.TYPE_SUGGESTIONS);
+
+        group.makeFilterable();
+
+        assertEquals(1, group.getSize());
+        assertNotNull(group.findVideoById("medium"));
+
+        VideoGroup.from(group, createMediaGroup(MediaGroup.TYPE_SUGGESTIONS, "2"));
+
+        assertEquals("Next page is filtered too", 2, group.getSize());
     }
 
     @Test
@@ -77,39 +107,22 @@ public class VideoGroupLengthFilterTest {
     }
 
     private static VideoGroup createGroup(int type) {
-        MediaGroup mediaGroup = fake(MediaGroup.class, "getType", type, "getMediaItems", Arrays.asList(
-                createItem("short", 5 * MINUTE_MS),
-                createItem("medium", 20 * MINUTE_MS),
-                createItem("long", 60 * MINUTE_MS),
-                createItem("live", -1)));
+        return VideoGroup.from(createMediaGroup(type));
+    }
 
-        return VideoGroup.from(mediaGroup);
+    private static MediaGroup createMediaGroup(int type) {
+        return createMediaGroup(type, "");
+    }
+
+    private static MediaGroup createMediaGroup(int type, String idSuffix) {
+        return fake(MediaGroup.class, "getType", type, "getMediaItems", Arrays.asList(
+                createItem("short" + idSuffix, 5 * MINUTE_MS),
+                createItem("medium" + idSuffix, 20 * MINUTE_MS),
+                createItem("long" + idSuffix, 60 * MINUTE_MS),
+                createItem("live" + idSuffix, -1)));
     }
 
     private static MediaItem createItem(String videoId, long durationMs) {
         return fake(MediaItem.class, "getVideoId", videoId, "getTitle", videoId, "getDurationMs", durationMs);
-    }
-
-    /**
-     * @param values method name, return value, ...
-     */
-    @SuppressWarnings("unchecked")
-    private static <T> T fake(Class<T> type, Object... values) {
-        return (T) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, (proxy, method, args) -> {
-            for (int i = 0; i < values.length; i += 2) {
-                if (method.getName().equals(values[i])) {
-                    return values[i + 1];
-                }
-            }
-
-            Class<?> result = method.getReturnType();
-
-            if (method.getName().equals("equals")) {
-                return proxy == args[0];
-            }
-
-            return result == boolean.class ? (Object) false : result == int.class ? (Object) 0 :
-                    result == long.class ? (Object) 0L : result == float.class ? (Object) 0f : null;
-        });
     }
 }

@@ -43,6 +43,18 @@ public class VideoCardPresenter extends LongClickPresenter {
     private int mThumbQuality;
     private int mWidth;
     private int mHeight;
+    private final boolean mIsFilterable;
+
+    public VideoCardPresenter() {
+        this(true);
+    }
+
+    /**
+     * @param isFilterable false for the rows that stay complete, whatever groups their videos come from
+     */
+    public VideoCardPresenter(boolean isFilterable) {
+        mIsFilterable = isFilterable;
+    }
 
     @Override
     public ViewHolder onCreateViewHolder(ViewGroup parent) {
@@ -125,6 +137,7 @@ public class VideoCardPresenter extends LongClickPresenter {
         ComplexImageCardView cardView = (ComplexImageCardView) viewHolder.view;
         Context context = cardView.getContext();
 
+        cardView.setExpirationTime(mIsFilterable ? video.getLatestStartMs() : 0);
         cardView.setTitleText(video.getTitle());
         cardView.setContentText(video.getSecondTitle());
         // Count progress that very close to zero. E.g. when user closed video immediately.

@@ -482,6 +482,8 @@ public class VideoLoaderController extends BasePlayerController {
 
         getPlayer().setPositionMs(getPlayer().getDurationMs());
         getPlayer().setPlayWhenReady(false);
+
+        mSuggestionsController.onPlaybackStopped();
         getPlayer().showSuggestions(true);
     }
 

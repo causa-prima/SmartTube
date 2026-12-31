@@ -141,7 +141,7 @@ public class MultiVideoGridFragment extends MultiGridFragment implements VideoSe
             }
 
             // Smooth remove animation
-            if (action == VideoGroup.ACTION_REMOVE) {
+            if (action == VideoGroup.ACTION_REMOVE || action == VideoGroup.ACTION_REMOVE_LATE) {
                 updateGroup2(group);
                 return;
             }
@@ -283,6 +283,9 @@ public class MultiVideoGridFragment extends MultiGridFragment implements VideoSe
             clear2();
         } else if (action == VideoGroup.ACTION_REMOVE) {
             // Remove not supported
+            return;
+        } else if (action == VideoGroup.ACTION_REMOVE_LATE) {
+            mGridAdapter2.removeLate();
             return;
         } else if (action == VideoGroup.ACTION_SYNC) {
             mGridAdapter2.sync(group);

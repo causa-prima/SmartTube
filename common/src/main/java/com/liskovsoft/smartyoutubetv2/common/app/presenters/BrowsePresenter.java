@@ -21,6 +21,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsItem;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.VideoGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.models.errors.CategoryEmptyError;
+import com.liskovsoft.smartyoutubetv2.common.app.models.errors.EndTimeError;
 import com.liskovsoft.smartyoutubetv2.common.app.models.errors.ErrorFragmentData;
 import com.liskovsoft.smartyoutubetv2.common.app.models.errors.PasswordError;
 import com.liskovsoft.smartyoutubetv2.common.app.models.errors.SignInError;
@@ -29,6 +30,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.VideoSt
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.VideoStateService.State;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.base.BasePresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.VideoActionPresenter;
+import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.VideoFilterPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.menu.ChannelUploadsMenuPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.menu.SectionMenuPresenter;
 import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.menu.VideoMenuPresenter;
@@ -44,8 +46,8 @@ import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
 import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager.AccountChangeListener;
 import com.liskovsoft.smartyoutubetv2.common.prefs.AccountsData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.BlockedChannelData;
+import com.liskovsoft.smartyoutubetv2.common.prefs.EndTimeData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.MainUIData;
-import com.liskovsoft.smartyoutubetv2.common.prefs.VideoLengthData;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
 
 import java.util.ArrayList;
@@ -62,6 +64,7 @@ import io.reactivex.disposables.Disposable;
 
 public class BrowsePresenter extends BasePresenter<BrowseView> implements SectionPresenter, VideoGroupPresenter, AccountChangeListener {
     private static final String TAG = BrowsePresenter.class.getSimpleName();
+    private static final int MAX_FILTERED_PAGES = 10;
     @SuppressLint("StaticFieldLeak")
     private static BrowsePresenter sInstance;
     private final List<BrowseSection> mSections;
@@ -75,7 +78,9 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     private final BrowseProcessorManager mBrowseProcessor;
     private final List<Disposable> mActions;
     private final Runnable mRefreshSection = this::refresh;
-    private final FilteredGroupTracker mFilteredGroups = new FilteredGroupTracker();
+    private final Runnable mUpdateEndTime = this::updateEndTime;
+    private final FilteredGroupTracker mFilteredGroups = new FilteredGroupTracker(MAX_FILTERED_PAGES);
+    private boolean mIsEndScreenShown;
     private boolean mHasContent;
     private BrowseSection mCurrentSection;
     private Video mCurrentVideo;
@@ -125,6 +130,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             return;
         }
 
+        updateEndTime(); // onViewResumed isn't called the first time
         updateSections();
 
         // Move default focus
@@ -138,6 +144,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         super.onViewPaused();
 
         saveSelectedItems();
+        Utils.removeCallbacks(mUpdateEndTime);
     }
 
     @Override
@@ -145,6 +152,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         super.onViewResumed();
 
         refreshIfNeeded();
+
+        updateEndTime();
     }
 
     private void refreshIfNeeded() {
@@ -492,7 +501,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
         VideoGroup group = item.getGroup();
 
-        if (group != null && isSectionFiltered() && !mFilteredGroups.start(group)) {
+        if (group != null && group.isFiltered() && !mFilteredGroups.start(group)) {
             return; // already loading
         }
 
@@ -632,7 +641,11 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     }
 
     public void refresh(boolean focusOnContent) {
-        updateCurrentSection();
+        // Keep the end screen as is. Its button loses the focus if it's shown again.
+        if (!mIsEndScreenShown || !getEndTimeData().isOver()) {
+            updateCurrentSection();
+        }
+
         if (focusOnContent && getView() != null) {
             getView().focusOnContent();
         }
@@ -644,6 +657,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
     private void updateCurrentSection() {
         disposeActions();
+        resetFilterState();
 
         if (getView() == null || mCurrentSection == null) {
             return;
@@ -738,8 +752,11 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             return;
         }
 
+        if (showEndScreenIfNeeded()) {
+            return;
+        }
+
         AtomicInteger groupIndex = new AtomicInteger(-1);
-        mHasContent = false;
 
         Disposable updateAction = groups
                 .subscribe(
@@ -792,12 +809,19 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
         // Stay on the same group in case of multiple subscribe calls
         VideoGroup baseGroup = VideoGroup.from(section, column);
+        if (column == 1) { // uploads of the selected channel
+            baseGroup.makeFilterable();
+        }
         baseGroup.setAction(VideoGroup.ACTION_REPLACE);
         getView().updateSection(baseGroup);
 
         if (group == null) {
             // No group. Maybe just clear.
             getView().showProgressBar(false);
+            return;
+        }
+
+        if (showEndScreenIfNeeded()) {
             return;
         }
 
@@ -810,6 +834,10 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
                                 Log.e(TAG, "Browse view has been unloaded from the memory. Low RAM?");
                                 getViewManager().startView(BrowseView.class);
                                 return;
+                            }
+
+                            if (mediaGroup != null && !mediaGroup.isEmpty()) {
+                                mHasContent = true; // before applying our filters
                             }
 
                             VideoGroup videoGroup = VideoGroup.from(baseGroup, mediaGroup);
@@ -931,7 +959,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
      * Most tiny ui has 8 cards in a row or 24 in grid.
      */
     private void continueGroupIfNeeded(VideoGroup group, boolean showLoading) {
-        boolean shouldContinue = isSectionFiltered() ? mFilteredGroups.shouldContinue(group) :
+        boolean shouldContinue = group.isFiltered() ? mFilteredGroups.shouldContinue(group, isGridSection()) :
                 MediaServiceManager.instance().shouldContinueTheGroup(getContext(), group, isGridSection());
 
         if (shouldContinue) {
@@ -952,6 +980,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             return;
         }
 
+        resetFilterState();
         updateVideoGrid(mCurrentSection, ChannelUploadsPresenter.instance(getContext()).obtainUploadsObservable(item), 1, false);
     }
 
@@ -1104,6 +1133,13 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         return isSection(MediaGroup.TYPE_HOME);
     }
 
+    /**
+     * The section contains groups affected by the length and the end time filters
+     */
+    public boolean isSectionFilterable() {
+        return mCurrentSection != null && (isMultiGridChannelUploadsSection() || VideoGroup.isFilterableType(mCurrentSection.getId()));
+    }
+
     public boolean isHistorySection() {
         return isSection(MediaGroup.TYPE_HISTORY);
     }
@@ -1236,8 +1272,13 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         }
     }
 
+    private void resetFilterState() {
+        mHasContent = false;
+        mIsEndScreenShown = false;
+    }
+
     private boolean isSectionFiltered() {
-        return isHomeSection() && VideoLengthData.instance(getContext()).isFilterEnabled();
+        return isSectionFilterable() && VideoGroup.isAnyFilterActive();
     }
 
     /**
@@ -1248,12 +1289,76 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
     }
 
     /**
-     * Shown when all pages are loaded but no video matches the filter
+     * Shown when nothing more is loading but no video matches the filter
      */
     private void showFilterErrorIfNeeded() {
-        if (mHasContent && isSectionFiltered() && getView().isEmpty() && !hasPendingActions()) {
-            getView().showError(new VideoFilterEmptyError(getContext()));
+        if (mHasContent && isSectionFiltered() && !getEndTimeData().isOver() && getView().isEmpty() && !hasPendingActions()) {
+            getView().showError(getEndTimeData().isActive() ? new EndTimeError(getContext()) : new VideoFilterEmptyError(getContext()));
         }
+    }
+
+    private EndTimeData getEndTimeData() {
+        return EndTimeData.instance(getContext());
+    }
+
+    /**
+     * Runs every second while the view is visible and the end time is set
+     */
+    private void updateEndTime() {
+        Utils.removeCallbacks(mUpdateEndTime);
+
+        if (getView() == null) {
+            return;
+        }
+
+        if (getEndTimeData().isResetNeeded()) {
+            getEndTimeData().setEndMinutes(EndTimeData.NO_END_TIME);
+
+            if (isSectionFilterable()) {
+                refresh(false);
+            }
+            return;
+        }
+
+        if (!getEndTimeData().isActive()) {
+            return;
+        }
+
+        if (isSectionFilterable() && !showEndScreenIfNeeded()) {
+            removeLateVideos();
+        }
+
+        Utils.postDelayed(mUpdateEndTime, 1_000);
+    }
+
+    /**
+     * @return true if the end time is reached and the section shouldn't be loaded anymore
+     */
+    private boolean showEndScreenIfNeeded() {
+        if (!isSectionFilterable() || !getEndTimeData().isOver()) {
+            return false;
+        }
+
+        if (!mIsEndScreenShown) {
+            mIsEndScreenShown = true;
+            disposeActions();
+            getView().showProgressBar(false);
+            getView().showError(new EndTimeError(getContext()));
+        }
+
+        return true;
+    }
+
+    private void removeLateVideos() {
+        if (getView().isEmpty()) { // don't replace the error message
+            return;
+        }
+
+        VideoGroup lateGroup = VideoGroup.from(mCurrentSection, isMultiGridChannelUploadsSection() ? 1 : -1);
+        lateGroup.setAction(VideoGroup.ACTION_REMOVE_LATE);
+        getView().updateSection(lateGroup);
+
+        showFilterErrorIfNeeded();
     }
 
     private void appendLocalHistory(VideoGroup videoGroup) {
